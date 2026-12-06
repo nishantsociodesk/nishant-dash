@@ -1,4 +1,4 @@
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
   const url = process.env.TURSO_URL.replace('libsql://', 'https://') + '/v2/pipeline';
@@ -7,7 +7,7 @@ export default async function handler(req, res) {
   try {
     const r = await fetch(url, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(req.body)
     });
     const data = await r.json();
@@ -15,4 +15,4 @@ export default async function handler(req, res) {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
-}
+};
