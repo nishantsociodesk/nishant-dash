@@ -18,12 +18,14 @@
   }
 
   /* ── Connection ────────────────────────────── */
+  const IS_LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.endsWith('.local');
+
   async function connect() {
-    if (!TURSO_URL || !TURSO_TOKEN) {
+    if (IS_LOCAL && (!TURSO_URL || !TURSO_TOKEN)) {
       $('#conn-text').textContent = 'No credentials in config.js';
       return;
     }
-    db = new TursoDB(TURSO_URL, TURSO_TOKEN);
+    db = new TursoDB(TURSO_URL || 'proxy', TURSO_TOKEN || 'proxy');
     try {
       await db.execute("SELECT 1");
       connected = true;
@@ -38,7 +40,7 @@
   }
 
   window.setupDB = async function () {
-    if (!db) { toast('Add credentials to config.js first', false); return; }
+    if (!db) { toast('Connect first', false); return; }
     try {
       await setupDatabase(db);
       toast('Database tables created!');
@@ -87,7 +89,7 @@
   /* ── Render pages ──────────────────────────── */
   function renderPage() {
     if (!connected) {
-      $('#main-content').innerHTML = `<div class="empty-state"><h2>Welcome to Nishant Dash</h2><p style="margin-top:12px;max-width:400px;margin-inline:auto">Paste your Turso credentials in <code>config.js</code>, then refresh the page. Click "Setup Database" to create the tables.</p></div>`;
+      $('#main-content').innerHTML = `<div class="empty-state"><h2>Welcome to Nishant Dash</h2><p style="margin-top:12px;max-width:400px;margin-inline:auto">Add your Turso credentials (locally in config.js, on Vercel in env vars), then refresh. Click "Setup Database" to create the tables.</p></div>`;
       return;
     }
     const r = { accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds };
