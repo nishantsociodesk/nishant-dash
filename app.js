@@ -4,7 +4,7 @@
   /* ── State ─────────────────────────────────── */
   let db = null, connected = false;
   let page = 'accounts';
-  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyOrders: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [], dropdashShipments: [] };
+  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyOrders: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [], dropdashShipments: [], dropdashAnalytics: [] };
   let orderStoreFilter = 'all';
   let checkoutStoreFilter = 'all';
   let dropdashStatusFilter = 'all';
@@ -65,6 +65,7 @@
       try { data.sharkshipPeriods = await db.execute("SELECT p.*, s.name as store_name FROM sharkship_periods p LEFT JOIN sharkship_stores s ON p.store_id = s.id ORDER BY p.id"); } catch(e) { data.sharkshipPeriods = []; }
       // Dropdash
       try { data.dropdashShipments = await db.execute("SELECT * FROM dropdash_shipments ORDER BY id DESC"); } catch(e) { data.dropdashShipments = []; }
+      try { data.dropdashAnalytics = await db.execute("SELECT * FROM dropdash_analytics ORDER BY id"); } catch(e) { data.dropdashAnalytics = []; }
       updateCounts();
       renderPage();
     } catch (e) { toast('Load failed: ' + e.message, false); }
@@ -81,6 +82,7 @@
     $('#count-sharkship-stores').textContent = data.sharkshipStores.length;
     $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
     $('#count-dropdash-shipments').textContent = data.dropdashShipments.length;
+    $('#count-dropdash-analytics').textContent = data.dropdashAnalytics.length;
   }
 
   /* ── Modal ─────────────────────────────────── */
@@ -111,7 +113,7 @@
       accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds,
       shopify_stores: renderShopifyStores, shopify_orders: renderShopifyOrders, shopify_checkouts: renderShopifyCheckouts,
       sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods,
-      dropdash_shipments: renderDropdashShipments
+      dropdash_shipments: renderDropdashShipments, dropdash_analytics: renderDropdashAnalytics
     };
     (r[page] || r.accounts)();
   }
@@ -1093,6 +1095,66 @@
       toast(`Generated ${count} shipments for ${storeName}`);
       await loadAll();
     } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     DROPDASH CLONE — ANALYTICS
+     ═══════════════════════════════════════════════ */
+  function renderDropdashAnalytics() {
+    const html = `
+      <div class="page-header"><h1>Dropdash Analytics</h1><button class="btn btn-primary" onclick="showDropdashAnalyticsForm()">+ Add Store Analytics</button></div>
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Total Stores</div><div class="stat-value">${data.dropdashAnalytics.length}</div></div>
+        <div class="stat"><div class="stat-label">Total Synced Orders</div><div class="stat-value">${data.dropdashAnalytics.reduce((s, a) => s + (parseInt(a.synced_orders) || 0), 0).toLocaleString('en-IN')}</div></div>
+      </div>
+      <div class="card">
+        <table><thead><tr><th>Store Name</th><th>Synced Orders</th><th>Margin (₹)</th><th>Delivered %</th><th>RTO %</th><th>NDR %</th><th>Actions</th></tr></thead>
+        <tbody>${data.dropdashAnalytics.length ? data.dropdashAnalytics.map(a => `<tr>
+          <td><strong>${a.store_name}</strong></td>
+          <td>${Number(a.synced_orders).toLocaleString('en-IN')}</td>
+          <td class="inr">₹ ${a.margin}</td>
+          <td><span class="badge badge-active">${a.delivered_pct}%</span></td>
+          <td>${a.rto_pct}%</td>
+          <td>${a.ndr_pct}%</td>
+          <td class="row-actions">
+            <button onclick="showDropdashAnalyticsForm(${a.id})" title="Edit">✏️</button>
+            <button onclick="deleteDropdashAnalytics(${a.id})" title="Delete">🗑️</button>
+          </td>
+        </tr>`).join('') : '<tr><td colspan="7"><div class="empty-state">No Dropdash analytics yet.</div></td></tr>'}</tbody></table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showDropdashAnalyticsForm = function (id) {
+    const a = id ? data.dropdashAnalytics.find(x => x.id == id) : null;
+    openModal(`<h2>${a ? 'Edit' : 'Add'} Dropdash Analytics</h2>
+      <div class="form-row"><label>Store Name *</label><input id="f-daname" value="${a?.store_name || ''}" placeholder="DROPDASH 05"></div>
+      <div class="form-grid">
+        <div class="form-row"><label>Synced Orders</label><input id="f-daorders" type="number" value="${a?.synced_orders ?? 1000}"></div>
+        <div class="form-row"><label>Margin (₹)</label><input id="f-damargin" type="number" step="0.01" value="${a?.margin ?? 250}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Delivered %</label><input id="f-dadel" type="number" step="0.1" value="${a?.delivered_pct ?? 75}"></div>
+        <div class="form-row"><label>RTO %</label><input id="f-darto" type="number" step="0.1" value="${a?.rto_pct ?? 25}"></div>
+        <div class="form-row"><label>NDR %</label><input id="f-dandr" type="number" step="0.1" value="${a?.ndr_pct ?? 10}"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveDropdashAnalytics(${id || 'null'})">${a ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveDropdashAnalytics = async function (id) {
+    const name = $('#f-daname').value.trim();
+    if (!name) { toast('Store name is required', false); return; }
+    const v = [name, +$('#f-daorders').value || 0, +$('#f-damargin').value || 0, +$('#f-dadel').value || 0, +$('#f-darto').value || 0, +$('#f-dandr').value || 0];
+    try {
+      if (id) await db.execute("UPDATE dropdash_analytics SET store_name=?,synced_orders=?,margin=?,delivered_pct=?,rto_pct=?,ndr_pct=? WHERE id=?", [...v, id]);
+      else await db.execute("INSERT INTO dropdash_analytics (store_name,synced_orders,margin,delivered_pct,rto_pct,ndr_pct) VALUES (?,?,?,?,?,?)", v);
+      closeModal(); toast(id ? 'Updated' : 'Created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteDropdashAnalytics = async function (id) {
+    if (!confirm('Delete this Dropdash analytics store?')) return;
+    try { await db.execute("DELETE FROM dropdash_analytics WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
   };
 
   /* ── Init ──────────────────────────────────── */

@@ -192,6 +192,18 @@ async function setupDatabase(db) {
        store_name TEXT DEFAULT '',
        status TEXT DEFAULT 'Delivered',
        created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Dropdash Analytics ──
+    [`CREATE TABLE IF NOT EXISTS dropdash_analytics (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       store_name TEXT NOT NULL,
+       synced_orders INTEGER DEFAULT 0,
+       margin REAL DEFAULT 0,
+       delivered_pct REAL DEFAULT 0,
+       rto_pct REAL DEFAULT 0,
+       ndr_pct REAL DEFAULT 0,
+       created_at TEXT DEFAULT (datetime('now'))
      )`]
   ]);
   return true;
