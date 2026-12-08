@@ -4,9 +4,11 @@
   /* ── State ─────────────────────────────────── */
   let db = null, connected = false;
   let page = 'accounts';
-  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyOrders: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [] };
+  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyOrders: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [], dropdashShipments: [] };
   let orderStoreFilter = 'all';
   let checkoutStoreFilter = 'all';
+  let dropdashStatusFilter = 'all';
+  let dropdashStoreFilter = 'all';
 
   const $ = (s) => document.querySelector(s);
   const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -61,6 +63,8 @@
       // Sharkship
       try { data.sharkshipStores = await db.execute("SELECT * FROM sharkship_stores ORDER BY id"); } catch(e) { data.sharkshipStores = []; }
       try { data.sharkshipPeriods = await db.execute("SELECT p.*, s.name as store_name FROM sharkship_periods p LEFT JOIN sharkship_stores s ON p.store_id = s.id ORDER BY p.id"); } catch(e) { data.sharkshipPeriods = []; }
+      // Dropdash
+      try { data.dropdashShipments = await db.execute("SELECT * FROM dropdash_shipments ORDER BY id DESC"); } catch(e) { data.dropdashShipments = []; }
       updateCounts();
       renderPage();
     } catch (e) { toast('Load failed: ' + e.message, false); }
@@ -76,6 +80,7 @@
     $('#count-shopify-checkouts').textContent = data.shopifyCheckouts.length;
     $('#count-sharkship-stores').textContent = data.sharkshipStores.length;
     $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
+    $('#count-dropdash-shipments').textContent = data.dropdashShipments.length;
   }
 
   /* ── Modal ─────────────────────────────────── */
@@ -105,7 +110,8 @@
     const r = {
       accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds,
       shopify_stores: renderShopifyStores, shopify_orders: renderShopifyOrders, shopify_checkouts: renderShopifyCheckouts,
-      sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods
+      sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods,
+      dropdash_shipments: renderDropdashShipments
     };
     (r[page] || r.accounts)();
   }
@@ -908,6 +914,185 @@
   window.deletePeriod = async function (id) {
     if (!confirm('Delete this period data?')) return;
     try { await db.execute("DELETE FROM sharkship_periods WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     DROPDASH CLONE — SHIPMENTS
+     ═══════════════════════════════════════════════ */
+  function renderDropdashShipments() {
+    const stores = [...new Set(data.dropdashShipments.map(s => s.store_name).filter(Boolean))].sort();
+    const statuses = ['Pickups', 'In-Transit', 'Out For Delivery', 'Delivered', 'RTO', 'Cancelled'];
+    const storeOpts = stores.map(st => `<option value="${st}" ${dropdashStoreFilter === st ? 'selected' : ''}>${st}</option>`).join('');
+    const statusOpts = statuses.map(st => `<option value="${st}" ${dropdashStatusFilter === st ? 'selected' : ''}>${st}</option>`).join('');
+
+    const filtered = data.dropdashShipments.filter(o => {
+      if (dropdashStoreFilter !== 'all' && o.store_name !== dropdashStoreFilter) return false;
+      if (dropdashStatusFilter !== 'all' && o.status !== dropdashStatusFilter) return false;
+      return true;
+    });
+
+    const html = `
+      <div class="page-header">
+        <h1>Dropdash Shipments</h1>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <select onchange="window._setDropdashStoreFilter(this.value)" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:13px">
+            <option value="all">All Stores (${stores.length})</option>
+            ${storeOpts}
+          </select>
+          <select onchange="window._setDropdashStatusFilter(this.value)" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:13px">
+            <option value="all">All Statuses (${data.dropdashShipments.length})</option>
+            ${statusOpts}
+          </select>
+          <button class="btn btn-ghost" onclick="showBulkDropdashForm()">⚡ Bulk Generate</button>
+          <button class="btn btn-primary" onclick="showDropdashShipmentForm()">+ Add Shipment</button>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Showing Shipments</div><div class="stat-value">${filtered.length}</div></div>
+        <div class="stat"><div class="stat-label">Total DB Shipments</div><div class="stat-value">${data.dropdashShipments.length}</div></div>
+        <div class="stat"><div class="stat-label">Delivered</div><div class="stat-value">${filtered.filter(o => o.status === 'Delivered').length}</div></div>
+        <div class="stat"><div class="stat-label">Pickups / Transit</div><div class="stat-value">${filtered.filter(o => o.status === 'Pickups' || o.status === 'In-Transit' || o.status === 'Out For Delivery').length}</div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span>Shipments (showing latest 200)</span></div>
+        ${filtered.length === 0 ? '<div class="empty-state">No shipments yet. Click "+ Add Shipment" or "⚡ Bulk Generate".</div>' : `
+        <table><thead><tr><th>Order ID</th><th>Store</th><th>Date</th><th>Customer</th><th>Phone</th><th>AWB</th><th>Price</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          ${filtered.slice(0, 200).map(o => `<tr>
+            <td><strong>#${o.order_id}</strong></td>
+            <td>${o.store_name || '—'}</td>
+            <td>${o.order_date || '—'}</td>
+            <td>${o.customer_name || '—'}</td>
+            <td>${o.phone || '—'}</td>
+            <td style="color:var(--muted)">${o.awb_no || '—'}</td>
+            <td class="inr">${o.price || '₹ 0.00'}</td>
+            <td>${o.payment || 'COD'}</td>
+            <td><span class="badge ${o.status === 'Delivered' ? 'badge-active' : 'badge-off'}">${o.status}</span></td>
+            <td class="row-actions">
+              <button onclick="showDropdashShipmentForm(${o.id})" title="Edit">✏️</button>
+              <button onclick="deleteDropdashShipment(${o.id})" title="Delete">🗑️</button>
+            </td>
+          </tr>`).join('')}
+        </tbody></table>`}
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window._setDropdashStoreFilter = function (v) { dropdashStoreFilter = v; renderDropdashShipments(); };
+  window._setDropdashStatusFilter = function (v) { dropdashStatusFilter = v; renderDropdashShipments(); };
+
+  window.showDropdashShipmentForm = function (id) {
+    const o = id ? data.dropdashShipments.find(x => x.id == id) : null;
+    const defaultStore = o?.store_name || (dropdashStoreFilter !== 'all' ? dropdashStoreFilter : 'Dropdash Prime');
+    const defaultStatus = o?.status || (dropdashStatusFilter !== 'all' ? dropdashStatusFilter : 'Delivered');
+    const statuses = ['Pickups', 'In-Transit', 'Out For Delivery', 'Delivered', 'RTO', 'Cancelled'];
+    openModal(`<h2>${o ? 'Edit' : 'Add'} Dropdash Shipment</h2>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Order ID *</label><input id="f-doid" value="${o?.order_id || ''}" placeholder="1401"></div>
+        <div class="form-row"><label>Sub Order ID</label><input id="f-dsoid" value="${o?.sub_order_id || ''}" placeholder="1401-1"></div>
+        <div class="form-row"><label>Store Name *</label><input id="f-dstore" value="${defaultStore}" placeholder="Dropdash Prime"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Customer Name *</label><input id="f-dcust" value="${o?.customer_name || ''}" placeholder="Aarav Patel"></div>
+        <div class="form-row"><label>Phone</label><input id="f-dphone" value="${o?.phone || ''}" placeholder="9876543210"></div>
+        <div class="form-row"><label>AWB No</label><input id="f-dawb" value="${o?.awb_no || ''}" placeholder="7854422969200"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Price</label><input id="f-dprice" value="${o?.price || '₹ 999.00'}"></div>
+        <div class="form-row"><label>Payment</label><select id="f-dpay">
+          <option value="COD" ${(o?.payment || 'COD') === 'COD' ? 'selected' : ''}>COD</option>
+          <option value="Prepaid" ${o?.payment === 'Prepaid' ? 'selected' : ''}>Prepaid</option>
+        </select></div>
+        <div class="form-row"><label>Status</label><select id="f-dstatus">
+          ${statuses.map(s => `<option value="${s}" ${defaultStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
+        </select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Order Date (DD-MM-YYYY)</label><input id="f-dodate" value="${o?.order_date || '30-11-2026'}"></div>
+        <div class="form-row"><label>Shopify Order ID</label><input id="f-dshid" value="${o?.shopify_order_id || ''}" placeholder="7854422969200"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveDropdashShipment(${id || 'null'})">${o ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveDropdashShipment = async function (id) {
+    const orderId = $('#f-doid').value.trim();
+    if (!orderId) { toast('Order ID is required', false); return; }
+    const d = $('#f-dodate').value.trim() || '30-11-2026';
+    const awb = $('#f-dawb').value.trim() || String(7854422900000 + Math.floor(Math.random() * 999999));
+    const shid = $('#f-dshid').value.trim() || awb;
+    const subId = $('#f-dsoid').value.trim() || `${orderId}-1`;
+    const v = [
+      orderId, subId, shid, awb, d, d, d, d,
+      $('#f-dprice').value.trim(), $('#f-dpay').value,
+      $('#f-dcust').value.trim(), $('#f-dphone').value.trim(),
+      $('#f-dstore').value.trim(), $('#f-dstatus').value
+    ];
+    try {
+      if (id) {
+        await db.execute("UPDATE dropdash_shipments SET order_id=?,sub_order_id=?,shopify_order_id=?,awb_no=?,order_date=?,confirm_date=?,awb_date=?,pickup_date=?,price=?,payment=?,customer_name=?,phone=?,store_name=?,status=? WHERE id=?", [...v, id]);
+      } else {
+        await db.execute("INSERT INTO dropdash_shipments (order_id,sub_order_id,shopify_order_id,awb_no,order_date,confirm_date,awb_date,pickup_date,price,payment,customer_name,phone,store_name,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", v);
+      }
+      closeModal(); toast(id ? 'Shipment updated' : 'Shipment created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteDropdashShipment = async function (id) {
+    if (!confirm('Delete this shipment?')) return;
+    try { await db.execute("DELETE FROM dropdash_shipments WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.showBulkDropdashForm = function () {
+    const defaultStore = dropdashStoreFilter !== 'all' ? dropdashStoreFilter : 'Dropdash Prime';
+    const defaultStatus = dropdashStatusFilter !== 'all' ? dropdashStatusFilter : 'Delivered';
+    const statuses = ['Pickups', 'In-Transit', 'Out For Delivery', 'Delivered', 'RTO', 'Cancelled'];
+    openModal(`<h2>Bulk Generate Dropdash Shipments</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Store Name *</label><input id="f-dbstore" value="${defaultStore}" placeholder="Dropdash Prime"></div>
+        <div class="form-row"><label>Status</label><select id="f-dbstatus">
+          ${statuses.map(s => `<option value="${s}" ${defaultStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
+        </select></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Count (1-200)</label><input id="f-dbcount" type="number" min="1" max="200" value="25"></div>
+        <div class="form-row"><label>Starting Order #</label><input id="f-dbstart" type="number" value="1500"></div>
+        <div class="form-row"><label>Price</label><input id="f-dbprice" value="₹ 999.00"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Date (DD-MM-YYYY)</label><input id="f-dbdate" value="08-12-2026"></div>
+        <div class="form-row"><label>Payment</label><select id="f-dbpay"><option value="COD">COD</option><option value="Prepaid">Prepaid</option></select></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="runBulkDropdash()">Generate</button></div>`);
+  };
+
+  window.runBulkDropdash = async function () {
+    const storeName = $('#f-dbstore').value.trim() || 'Dropdash Prime';
+    const status = $('#f-dbstatus').value;
+    const count = Math.min(200, Math.max(1, parseInt($('#f-dbcount').value, 10) || 10));
+    const startNum = parseInt($('#f-dbstart').value, 10) || 1500;
+    const price = $('#f-dbprice').value.trim() || '₹ 999.00';
+    const d = $('#f-dbdate').value.trim() || '08-12-2026';
+    const payment = $('#f-dbpay').value;
+    const names = ['Aarav Patel', 'Priya Sharma', 'Rohan Verma', 'Sneha Iyer', 'Aditya Nair', 'Ananya Gupta', 'Vikram Singh', 'Neha Patel', 'Karan Johar', 'Pooja Mishra'];
+
+    const stmts = [];
+    for (let i = 0; i < count; i++) {
+      const oid = String(startNum - i);
+      const awb = String(7854423000000 + startNum - i);
+      const cust = names[i % names.length];
+      const phone = String(9810000000 + ((startNum - i) * 7919) % 89999999);
+      stmts.push([
+        `INSERT INTO dropdash_shipments (order_id,sub_order_id,shopify_order_id,awb_no,order_date,confirm_date,awb_date,pickup_date,price,payment,customer_name,phone,store_name,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [oid, `${oid}-1`, awb, awb, d, d, d, d, price, payment, cust, phone, storeName, status]
+      ]);
+    }
+    try {
+      for (let i = 0; i < stmts.length; i += 50) {
+        await db.batch(stmts.slice(i, i + 50));
+      }
+      closeModal();
+      toast(`Generated ${count} shipments for ${storeName}`);
+      await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
   };
 
   /* ── Init ──────────────────────────────────── */

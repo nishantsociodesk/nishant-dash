@@ -172,6 +172,26 @@ async function setupDatabase(db) {
        courier_delivery_percent TEXT DEFAULT '0%',
        courier_in_transit INTEGER DEFAULT 0,
        created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Dropdash Shipments ──
+    [`CREATE TABLE IF NOT EXISTS dropdash_shipments (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       order_id TEXT NOT NULL,
+       sub_order_id TEXT DEFAULT '',
+       shopify_order_id TEXT DEFAULT '',
+       awb_no TEXT DEFAULT '',
+       order_date TEXT DEFAULT '',
+       confirm_date TEXT DEFAULT '',
+       awb_date TEXT DEFAULT '',
+       pickup_date TEXT DEFAULT '',
+       price TEXT DEFAULT '₹ 999.00',
+       payment TEXT DEFAULT 'COD',
+       customer_name TEXT DEFAULT '',
+       phone TEXT DEFAULT '',
+       store_name TEXT DEFAULT '',
+       status TEXT DEFAULT 'Delivered',
+       created_at TEXT DEFAULT (datetime('now'))
      )`]
   ]);
   return true;
