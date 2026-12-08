@@ -739,7 +739,7 @@
       const cust = pool[i % pool.length];
       stmts.push([
         `INSERT INTO shopify_orders (store_id,order_code,date_label,customer,channel,total,payment_status,fulfillment_status,items,delivery_status,delivery_method,tags,is_voided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [store.id, code, dateLabel, cust, channel, `${sym} ${price}.00`, 'Payment pending', 'Unfulfilled', '1 item', '', 'Free shipping', 'releasit_cod_form', 0]
+        [store.id, code, dateLabel, cust, channel, `${sym} ${Number(price).toFixed(2)}`, 'Payment pending', 'Unfulfilled', '1 item', '', 'Free shipping', 'releasit_cod_form', 0]
       ]);
     }
     try {
