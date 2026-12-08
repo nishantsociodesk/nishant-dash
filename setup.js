@@ -4,6 +4,7 @@
 
 async function setupDatabase(db) {
   await db.batch([
+    // ── Meta Ads tables ──
     [`CREATE TABLE IF NOT EXISTS accounts (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        name TEXT NOT NULL,
@@ -65,6 +66,92 @@ async function setupDatabase(db) {
        engagement_ranking TEXT DEFAULT 'Average',
        conversion_ranking TEXT DEFAULT 'Average',
        thumb TEXT DEFAULT '',
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Shopify Stores table ──
+    [`CREATE TABLE IF NOT EXISTS shopify_stores (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL,
+       tagline TEXT DEFAULT '',
+       period TEXT DEFAULT 'Last 60 days',
+       product_price REAL DEFAULT 499,
+       currency_symbol TEXT DEFAULT '₹',
+       total_orders INTEGER DEFAULT 0,
+       sessions TEXT DEFAULT '0',
+       total_sales TEXT DEFAULT '₹ 0',
+       total_sales_raw REAL DEFAULT 0,
+       conversion_rate TEXT DEFAULT '0%',
+       growth_sessions TEXT DEFAULT '+0%',
+       growth_sales TEXT DEFAULT '+0%',
+       growth_orders TEXT DEFAULT '+0%',
+       growth_conversion TEXT DEFAULT '+0%',
+       pending_orders INTEGER DEFAULT 0,
+       today_orders INTEGER DEFAULT 0,
+       today_items INTEGER DEFAULT 0,
+       today_fulfilled INTEGER DEFAULT 0,
+       today_delivered INTEGER DEFAULT 0,
+       avatar_bg TEXT DEFAULT 'bg-[#e5a000]',
+       avatar_text TEXT DEFAULT '01',
+       color TEXT DEFAULT '#e5a000',
+       channel_name TEXT DEFAULT 'Online Store',
+       customer_pool TEXT DEFAULT '[]',
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Shopify Abandoned Checkouts ──
+    [`CREATE TABLE IF NOT EXISTS shopify_checkouts (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       store_id INTEGER NOT NULL REFERENCES shopify_stores(id) ON DELETE CASCADE,
+       checkout_id TEXT DEFAULT '',
+       created_label TEXT DEFAULT '',
+       customer TEXT DEFAULT '',
+       region TEXT DEFAULT 'India',
+       status TEXT DEFAULT 'Not recovered',
+       total TEXT DEFAULT '₹ 0',
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Sharkship Stores table ──
+    [`CREATE TABLE IF NOT EXISTS sharkship_stores (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL,
+       short_name TEXT DEFAULT '',
+       avatar TEXT DEFAULT '01',
+       avatar_bg TEXT DEFAULT 'bg-[#e5a000]',
+       product_price REAL DEFAULT 499,
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
+    // ── Sharkship Period Data ──
+    [`CREATE TABLE IF NOT EXISTS sharkship_periods (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       store_id INTEGER NOT NULL REFERENCES sharkship_stores(id) ON DELETE CASCADE,
+       period_key TEXT NOT NULL DEFAULT 'today',
+       label TEXT DEFAULT 'Today',
+       date_range TEXT DEFAULT '',
+       total_orders INTEGER DEFAULT 0,
+       revenue TEXT DEFAULT '₹ 0',
+       growth_revenue TEXT DEFAULT '+0%',
+       avg_shipping TEXT DEFAULT '₹ 0',
+       min_shipping TEXT DEFAULT 'Min: ₹0',
+       delivery_count INTEGER DEFAULT 0,
+       growth_delivery TEXT DEFAULT '0%',
+       ship_to_process INTEGER DEFAULT 0,
+       ship_ready INTEGER DEFAULT 0,
+       ship_in_transit INTEGER DEFAULT 0,
+       ship_out_for_delivery INTEGER DEFAULT 0,
+       ship_delivered INTEGER DEFAULT 0,
+       ship_rto INTEGER DEFAULT 0,
+       ndr_order INTEGER DEFAULT 0,
+       ndr_reattempted INTEGER DEFAULT 0,
+       ndr_delivered INTEGER DEFAULT 0,
+       ndr_returned INTEGER DEFAULT 0,
+       courier_total INTEGER DEFAULT 0,
+       courier_delivered INTEGER DEFAULT 0,
+       courier_returned INTEGER DEFAULT 0,
+       courier_delivery_percent TEXT DEFAULT '0%',
+       courier_in_transit INTEGER DEFAULT 0,
        created_at TEXT DEFAULT (datetime('now'))
      )`]
   ]);

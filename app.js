@@ -4,7 +4,7 @@
   /* ── State ─────────────────────────────────── */
   let db = null, connected = false;
   let page = 'accounts';
-  let data = { accounts: [], campaigns: [], adsets: [], ads: [] };
+  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [] };
 
   const $ = (s) => document.querySelector(s);
   const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -56,6 +56,12 @@
       data.campaigns = await db.execute("SELECT c.*, a.name as account_name FROM campaigns c LEFT JOIN accounts a ON c.account_id = a.id ORDER BY c.id");
       data.adsets = await db.execute("SELECT s.*, c.name as campaign_name FROM adsets s LEFT JOIN campaigns c ON s.campaign_id = c.id ORDER BY s.id");
       data.ads = await db.execute("SELECT d.*, s.name as adset_name FROM ads d LEFT JOIN adsets s ON d.adset_id = s.id ORDER BY d.id");
+      // Shopify
+      try { data.shopifyStores = await db.execute("SELECT * FROM shopify_stores ORDER BY id"); } catch(e) { data.shopifyStores = []; }
+      try { data.shopifyCheckouts = await db.execute("SELECT c.*, s.name as store_name FROM shopify_checkouts c LEFT JOIN shopify_stores s ON c.store_id = s.id ORDER BY c.id"); } catch(e) { data.shopifyCheckouts = []; }
+      // Sharkship
+      try { data.sharkshipStores = await db.execute("SELECT * FROM sharkship_stores ORDER BY id"); } catch(e) { data.sharkshipStores = []; }
+      try { data.sharkshipPeriods = await db.execute("SELECT p.*, s.name as store_name FROM sharkship_periods p LEFT JOIN sharkship_stores s ON p.store_id = s.id ORDER BY p.id"); } catch(e) { data.sharkshipPeriods = []; }
       updateCounts();
       renderPage();
     } catch (e) { toast('Load failed: ' + e.message, false); }
@@ -66,6 +72,10 @@
     $('#count-campaigns').textContent = data.campaigns.length;
     $('#count-adsets').textContent = data.adsets.length;
     $('#count-ads').textContent = data.ads.length;
+    $('#count-shopify-stores').textContent = data.shopifyStores.length;
+    $('#count-shopify-checkouts').textContent = data.shopifyCheckouts.length;
+    $('#count-sharkship-stores').textContent = data.sharkshipStores.length;
+    $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
   }
 
   /* ── Modal ─────────────────────────────────── */
@@ -92,11 +102,17 @@
       $('#main-content').innerHTML = `<div class="empty-state"><h2>Welcome to Nishant Dash</h2><p style="margin-top:12px;max-width:400px;margin-inline:auto">Add your Turso credentials (locally in config.js, on Vercel in env vars), then refresh. Click "Setup Database" to create the tables.</p></div>`;
       return;
     }
-    const r = { accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds };
+    const r = {
+      accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds,
+      shopify_stores: renderShopifyStores, shopify_checkouts: renderShopifyCheckouts,
+      sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods
+    };
     (r[page] || r.accounts)();
   }
 
-  /* ── ACCOUNTS ──────────────────────────────── */
+  /* ═══════════════════════════════════════════════
+     META ADS — ACCOUNTS
+     ═══════════════════════════════════════════════ */
   function renderAccounts() {
     const totalCamp = data.campaigns.length;
     const totalSpent = data.campaigns.reduce((t, c) => t + Number(c.amount_spent || 0), 0);
@@ -116,7 +132,7 @@
           const spent = camps.reduce((t, c) => t + Number(c.amount_spent || 0), 0);
           return `<tr><td><b>${a.name}</b></td><td style="color:var(--muted)">${a.account_id}</td><td>${a.days}</td><td>${camps.length}</td><td class="inr">${inr(spent)}</td>
             <td><div class="row-actions"><button title="Edit" onclick="showAccountForm(${a.id})">✏️</button><button title="Delete" onclick="deleteAccount(${a.id})">🗑️</button></div></td></tr>`;
-        }).join('') : '<tr><td colspan="6"><div class="empty-state">No accounts yet. Click "+ Add Account" to get started.</div></td></tr>'}</tbody></table>
+        }).join('') : '<tr><td colspan="6"><div class="empty-state">No accounts yet.</div></td></tr>'}</tbody></table>
       </div>`;
     $('#main-content').innerHTML = html;
   }
@@ -145,7 +161,6 @@
   window.deleteAccount = async function (id) {
     if (!confirm('Delete this account and ALL its campaigns, ad sets, and ads?')) return;
     try {
-      // Delete children first (SQLite foreign keys may not cascade via HTTP)
       const camps = data.campaigns.filter(c => c.account_id == id);
       for (const c of camps) {
         const sets = data.adsets.filter(s => s.campaign_id == c.id);
@@ -158,7 +173,9 @@
     } catch (e) { toast('Error: ' + e.message, false); }
   };
 
-  /* ── CAMPAIGNS ─────────────────────────────── */
+  /* ═══════════════════════════════════════════════
+     META ADS — CAMPAIGNS
+     ═══════════════════════════════════════════════ */
   function renderCampaigns() {
     const html = `
       <div class="page-header"><h1>Campaigns</h1><button class="btn btn-primary" onclick="showCampaignForm()">+ Add Campaign</button></div>
@@ -224,7 +241,9 @@
     } catch (e) { toast('Error: ' + e.message, false); }
   };
 
-  /* ── AD SETS ───────────────────────────────── */
+  /* ═══════════════════════════════════════════════
+     META ADS — AD SETS
+     ═══════════════════════════════════════════════ */
   function renderAdsets() {
     const html = `
       <div class="page-header"><h1>Ad Sets</h1><button class="btn btn-primary" onclick="showAdsetForm()">+ Add Ad Set</button></div>
@@ -288,7 +307,9 @@
     } catch (e) { toast('Error: ' + e.message, false); }
   };
 
-  /* ── ADS ───────────────────────────────────── */
+  /* ═══════════════════════════════════════════════
+     META ADS — ADS
+     ═══════════════════════════════════════════════ */
   function renderAds() {
     const html = `
       <div class="page-header"><h1>Ads</h1><button class="btn btn-primary" onclick="showAdForm()">+ Add Ad</button></div>
@@ -355,6 +376,342 @@
     if (!confirm('Delete this ad?')) return;
     try { await db.execute("DELETE FROM ads WHERE id=?", [id]); toast('Ad deleted'); await loadAll(); }
     catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHOPIFY CLONE — STORES
+     ═══════════════════════════════════════════════ */
+  function renderShopifyStores() {
+    const totalSales = data.shopifyStores.reduce((t, s) => t + Number(s.total_sales_raw || 0), 0);
+    const totalOrders = data.shopifyStores.reduce((t, s) => t + Number(s.total_orders || 0), 0);
+    const html = `
+      <div class="page-header"><h1>Shopify Stores</h1><button class="btn btn-primary" onclick="showShopifyStoreForm()">+ Add Store</button></div>
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Total Stores</div><div class="stat-value">${data.shopifyStores.length}</div></div>
+        <div class="stat"><div class="stat-label">Total Orders</div><div class="stat-value">${totalOrders.toLocaleString('en-IN')}</div></div>
+        <div class="stat"><div class="stat-label">Total Sales</div><div class="stat-value inr">${inr(totalSales)}</div></div>
+        <div class="stat"><div class="stat-label">Checkouts</div><div class="stat-value">${data.shopifyCheckouts.length}</div></div>
+      </div>
+      <div class="card">
+        <table><thead><tr><th>Store</th><th>Tagline</th><th>Currency</th><th>Orders</th><th>Sales</th><th>Conv. Rate</th><th>Sessions</th><th>Actions</th></tr></thead>
+        <tbody>${data.shopifyStores.length ? data.shopifyStores.map(s => `<tr>
+          <td><span class="color-swatch" style="background:${s.color || '#e5a000'}"></span><b>${s.name}</b></td>
+          <td style="color:var(--muted)">${s.tagline || '—'}</td>
+          <td>${s.currency_symbol || '₹'}</td>
+          <td>${Number(s.total_orders).toLocaleString('en-IN')}</td>
+          <td>${s.total_sales || '—'}</td>
+          <td>${s.conversion_rate || '—'}</td>
+          <td>${s.sessions || '—'}</td>
+          <td><div class="row-actions"><button onclick="showShopifyStoreForm(${s.id})">✏️</button><button onclick="deleteShopifyStore(${s.id})">🗑️</button></div></td>
+        </tr>`).join('') : '<tr><td colspan="8"><div class="empty-state">No stores yet. Add one to populate the Shopify clone dashboard.</div></td></tr>'}</tbody></table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showShopifyStoreForm = function (id) {
+    const s = id ? data.shopifyStores.find(x => x.id == id) : null;
+    openModal(`<h2>${s ? 'Edit' : 'Add'} Shopify Store</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Store Name *</label><input id="f-name" value="${s?.name || ''}" placeholder="e.g. Store 01"></div>
+        <div class="form-row"><label>Tagline</label><input id="f-tagline" value="${s?.tagline || ''}" placeholder="e.g. EVOC LAB Official"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Period Label</label><input id="f-period" value="${s?.period || 'Last 60 days'}"></div>
+        <div class="form-row"><label>Product Price</label><input id="f-price" type="number" value="${s?.product_price || 499}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Currency Symbol</label><input id="f-currency" value="${s?.currency_symbol || '₹'}"></div>
+        <div class="form-row"><label>Total Orders</label><input id="f-orders" type="number" value="${s?.total_orders || 0}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Sessions</label><input id="f-sessions" value="${s?.sessions || '0'}"></div>
+        <div class="form-row"><label>Total Sales (display)</label><input id="f-sales" value="${s?.total_sales || '₹ 0'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Total Sales (raw number)</label><input id="f-salesraw" type="number" value="${s?.total_sales_raw || 0}"></div>
+        <div class="form-row"><label>Conversion Rate</label><input id="f-conv" value="${s?.conversion_rate || '0%'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Growth Sessions</label><input id="f-gs" value="${s?.growth_sessions || '+0%'}"></div>
+        <div class="form-row"><label>Growth Sales</label><input id="f-gsa" value="${s?.growth_sales || '+0%'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Growth Orders</label><input id="f-go" value="${s?.growth_orders || '+0%'}"></div>
+        <div class="form-row"><label>Growth Conversion</label><input id="f-gc" value="${s?.growth_conversion || '+0%'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Pending Orders</label><input id="f-pending" type="number" value="${s?.pending_orders || 0}"></div>
+        <div class="form-row"><label>Today Orders</label><input id="f-todayo" type="number" value="${s?.today_orders || 0}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Today Fulfilled</label><input id="f-todayf" type="number" value="${s?.today_fulfilled || 0}"></div>
+        <div class="form-row"><label>Today Delivered</label><input id="f-todayd" type="number" value="${s?.today_delivered || 0}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Avatar BG (Tailwind)</label><input id="f-avatarbg" value="${s?.avatar_bg || 'bg-[#e5a000]'}"></div>
+        <div class="form-row"><label>Avatar Text</label><input id="f-avatartxt" value="${s?.avatar_text || '01'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Color (hex)</label><input id="f-color" type="color" value="${s?.color || '#e5a000'}"></div>
+        <div class="form-row"><label>Channel Name</label><input id="f-channel" value="${s?.channel_name || 'Online Store'}"></div>
+      </div>
+      <div class="form-row"><label>Customer Pool (comma-separated names)</label><textarea id="f-customers">${s?.customer_pool ? (typeof s.customer_pool === 'string' ? s.customer_pool.replace(/^\[|]$/g, '').replace(/"/g, '') : '') : ''}</textarea></div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveShopifyStore(${id || 'null'})">${s ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveShopifyStore = async function (id) {
+    const custStr = $('#f-customers').value.trim();
+    const custJSON = JSON.stringify(custStr ? custStr.split(',').map(s => s.trim()).filter(Boolean) : []);
+    const v = [
+      $('#f-name').value.trim(), $('#f-tagline').value.trim(), $('#f-period').value.trim(),
+      +$('#f-price').value, $('#f-currency').value.trim(), +$('#f-orders').value,
+      $('#f-sessions').value.trim(), $('#f-sales').value.trim(), +$('#f-salesraw').value,
+      $('#f-conv').value.trim(), $('#f-gs').value.trim(), $('#f-gsa').value.trim(),
+      $('#f-go').value.trim(), $('#f-gc').value.trim(), +$('#f-pending').value,
+      +$('#f-todayo').value, +$('#f-todayo').value, +$('#f-todayf').value, +$('#f-todayd').value,
+      $('#f-avatarbg').value.trim(), $('#f-avatartxt').value.trim(), $('#f-color').value,
+      $('#f-channel').value.trim(), custJSON
+    ];
+    if (!v[0]) { toast('Store name is required', false); return; }
+    try {
+      if (id) {
+        await db.execute(`UPDATE shopify_stores SET name=?,tagline=?,period=?,product_price=?,currency_symbol=?,total_orders=?,sessions=?,total_sales=?,total_sales_raw=?,conversion_rate=?,growth_sessions=?,growth_sales=?,growth_orders=?,growth_conversion=?,pending_orders=?,today_orders=?,today_items=?,today_fulfilled=?,today_delivered=?,avatar_bg=?,avatar_text=?,color=?,channel_name=?,customer_pool=? WHERE id=?`, [...v, id]);
+      } else {
+        await db.execute(`INSERT INTO shopify_stores (name,tagline,period,product_price,currency_symbol,total_orders,sessions,total_sales,total_sales_raw,conversion_rate,growth_sessions,growth_sales,growth_orders,growth_conversion,pending_orders,today_orders,today_items,today_fulfilled,today_delivered,avatar_bg,avatar_text,color,channel_name,customer_pool) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, v);
+      }
+      closeModal(); toast(id ? 'Store updated' : 'Store created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteShopifyStore = async function (id) {
+    if (!confirm('Delete this store and all its checkouts?')) return;
+    try {
+      await db.execute("DELETE FROM shopify_checkouts WHERE store_id=?", [id]);
+      await db.execute("DELETE FROM shopify_stores WHERE id=?", [id]);
+      toast('Store deleted'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHOPIFY CLONE — ABANDONED CHECKOUTS
+     ═══════════════════════════════════════════════ */
+  function renderShopifyCheckouts() {
+    const html = `
+      <div class="page-header"><h1>Abandoned Checkouts</h1><button class="btn btn-primary" onclick="showCheckoutForm()">+ Add Checkout</button></div>
+      <div class="card">
+        <table><thead><tr><th>Checkout ID</th><th>Store</th><th>Customer</th><th>Region</th><th>Status</th><th>Total</th><th>Created</th><th>Actions</th></tr></thead>
+        <tbody>${data.shopifyCheckouts.length ? data.shopifyCheckouts.map(c => `<tr>
+          <td style="color:var(--muted)">${c.checkout_id}</td>
+          <td><b>${c.store_name || '—'}</b></td>
+          <td>${c.customer}</td>
+          <td>${c.region}</td>
+          <td><span class="badge badge-off">${c.status}</span></td>
+          <td>${c.total}</td>
+          <td style="color:var(--muted)">${c.created_label}</td>
+          <td><div class="row-actions"><button onclick="showCheckoutForm(${c.id})">✏️</button><button onclick="deleteCheckout(${c.id})">🗑️</button></div></td>
+        </tr>`).join('') : '<tr><td colspan="8"><div class="empty-state">No checkouts yet.</div></td></tr>'}</tbody></table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showCheckoutForm = function (id) {
+    const c = id ? data.shopifyCheckouts.find(x => x.id == id) : null;
+    const opts = data.shopifyStores.map(s => `<option value="${s.id}" ${c && c.store_id == s.id ? 'selected' : ''}>${s.name}</option>`).join('');
+    openModal(`<h2>${c ? 'Edit' : 'Add'} Checkout</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Checkout ID</label><input id="f-cid" value="${c?.checkout_id || ''}" placeholder="#41948726886592"></div>
+        <div class="form-row"><label>Store *</label><select id="f-store">${opts || '<option>No stores</option>'}</select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Customer</label><input id="f-customer" value="${c?.customer || ''}" placeholder="email@example.com"></div>
+        <div class="form-row"><label>Region</label><input id="f-region" value="${c?.region || 'India'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Status</label><input id="f-status" value="${c?.status || 'Not recovered'}"></div>
+        <div class="form-row"><label>Total</label><input id="f-total" value="${c?.total || '₹ 0'}"></div>
+      </div>
+      <div class="form-row"><label>Created Label</label><input id="f-created" value="${c?.created_label || ''}" placeholder="Nov 30 at 6:28 pm"></div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveCheckout(${id || 'null'})">${c ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveCheckout = async function (id) {
+    const v = [$('#f-store').value, $('#f-cid').value.trim(), $('#f-created').value.trim(), $('#f-customer').value.trim(), $('#f-region').value.trim(), $('#f-status').value.trim(), $('#f-total').value.trim()];
+    try {
+      if (id) await db.execute("UPDATE shopify_checkouts SET store_id=?,checkout_id=?,created_label=?,customer=?,region=?,status=?,total=? WHERE id=?", [...v, id]);
+      else await db.execute("INSERT INTO shopify_checkouts (store_id,checkout_id,created_label,customer,region,status,total) VALUES (?,?,?,?,?,?,?)", v);
+      closeModal(); toast(id ? 'Checkout updated' : 'Checkout created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteCheckout = async function (id) {
+    if (!confirm('Delete this checkout?')) return;
+    try { await db.execute("DELETE FROM shopify_checkouts WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHARKSHIP CLONE — STORES
+     ═══════════════════════════════════════════════ */
+  function renderSharkshipStores() {
+    const html = `
+      <div class="page-header"><h1>Sharkship Stores</h1><button class="btn btn-primary" onclick="showSharkStoreForm()">+ Add Store</button></div>
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Total Stores</div><div class="stat-value">${data.sharkshipStores.length}</div></div>
+        <div class="stat"><div class="stat-label">Total Periods</div><div class="stat-value">${data.sharkshipPeriods.length}</div></div>
+      </div>
+      <div class="card">
+        <table><thead><tr><th>Store</th><th>Short Name</th><th>Avatar</th><th>Product Price</th><th>Periods</th><th>Actions</th></tr></thead>
+        <tbody>${data.sharkshipStores.length ? data.sharkshipStores.map(s => {
+          const pCount = data.sharkshipPeriods.filter(p => p.store_id == s.id).length;
+          return `<tr>
+            <td><b>${s.name}</b></td><td style="color:var(--muted)">${s.short_name || '—'}</td>
+            <td>${s.avatar}</td><td>${inr(s.product_price)}</td><td>${pCount}</td>
+            <td><div class="row-actions"><button onclick="showSharkStoreForm(${s.id})">✏️</button><button onclick="deleteSharkStore(${s.id})">🗑️</button></div></td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="6"><div class="empty-state">No stores yet. Add one to populate the Sharkship clone dashboard.</div></td></tr>'}</tbody></table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showSharkStoreForm = function (id) {
+    const s = id ? data.sharkshipStores.find(x => x.id == id) : null;
+    openModal(`<h2>${s ? 'Edit' : 'Add'} Sharkship Store</h2>
+      <div class="form-row"><label>Store Name *</label><input id="f-name" value="${s?.name || ''}" placeholder="e.g. Store 01 (EVOC LAB)"></div>
+      <div class="form-grid">
+        <div class="form-row"><label>Short Name</label><input id="f-short" value="${s?.short_name || ''}" placeholder="e.g. Store 01"></div>
+        <div class="form-row"><label>Avatar Text</label><input id="f-avatar" value="${s?.avatar || '01'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Avatar BG (Tailwind)</label><input id="f-bg" value="${s?.avatar_bg || 'bg-[#e5a000]'}"></div>
+        <div class="form-row"><label>Product Price</label><input id="f-price" type="number" value="${s?.product_price || 499}"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveSharkStore(${id || 'null'})">${s ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveSharkStore = async function (id) {
+    const v = [$('#f-name').value.trim(), $('#f-short').value.trim(), $('#f-avatar').value.trim(), $('#f-bg').value.trim(), +$('#f-price').value];
+    if (!v[0]) { toast('Store name is required', false); return; }
+    try {
+      if (id) await db.execute("UPDATE sharkship_stores SET name=?,short_name=?,avatar=?,avatar_bg=?,product_price=? WHERE id=?", [...v, id]);
+      else await db.execute("INSERT INTO sharkship_stores (name,short_name,avatar,avatar_bg,product_price) VALUES (?,?,?,?,?)", v);
+      closeModal(); toast(id ? 'Store updated' : 'Store created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteSharkStore = async function (id) {
+    if (!confirm('Delete this store and all its period data?')) return;
+    try {
+      await db.execute("DELETE FROM sharkship_periods WHERE store_id=?", [id]);
+      await db.execute("DELETE FROM sharkship_stores WHERE id=?", [id]);
+      toast('Store deleted'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHARKSHIP CLONE — PERIODS
+     ═══════════════════════════════════════════════ */
+  function renderSharkshipPeriods() {
+    const html = `
+      <div class="page-header"><h1>Sharkship Periods</h1><button class="btn btn-primary" onclick="showPeriodForm()">+ Add Period</button></div>
+      <div class="card">
+        <table><thead><tr><th>Store</th><th>Period</th><th>Orders</th><th>Revenue</th><th>Delivered</th><th>RTO</th><th>NDR Orders</th><th>Actions</th></tr></thead>
+        <tbody>${data.sharkshipPeriods.length ? data.sharkshipPeriods.map(p => `<tr>
+          <td><b>${p.store_name || '—'}</b></td>
+          <td>${p.label} <span style="color:var(--muted);font-size:12px">(${p.period_key})</span></td>
+          <td>${Number(p.total_orders).toLocaleString('en-IN')}</td>
+          <td>${p.revenue}</td>
+          <td>${Number(p.ship_delivered).toLocaleString('en-IN')}</td>
+          <td>${Number(p.ship_rto).toLocaleString('en-IN')}</td>
+          <td>${Number(p.ndr_order).toLocaleString('en-IN')}</td>
+          <td><div class="row-actions"><button onclick="showPeriodForm(${p.id})">✏️</button><button onclick="deletePeriod(${p.id})">🗑️</button></div></td>
+        </tr>`).join('') : '<tr><td colspan="8"><div class="empty-state">No periods yet.</div></td></tr>'}</tbody></table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showPeriodForm = function (id) {
+    const p = id ? data.sharkshipPeriods.find(x => x.id == id) : null;
+    const storeOpts = data.sharkshipStores.map(s => `<option value="${s.id}" ${p && p.store_id == s.id ? 'selected' : ''}>${s.name}</option>`).join('');
+    const periodOpts = ['today', '7days', '30days', '60days', '90days'].map(k => `<option value="${k}" ${p && p.period_key === k ? 'selected' : ''}>${k}</option>`).join('');
+    openModal(`<h2>${p ? 'Edit' : 'Add'} Period Data</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Store *</label><select id="f-store">${storeOpts || '<option>No stores</option>'}</select></div>
+        <div class="form-row"><label>Period Key *</label><select id="f-pkey">${periodOpts}</select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Label</label><input id="f-label" value="${p?.label || 'Today'}"></div>
+        <div class="form-row"><label>Date Range</label><input id="f-daterange" value="${p?.date_range || ''}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Total Orders</label><input id="f-orders" type="number" value="${p?.total_orders || 0}"></div>
+        <div class="form-row"><label>Revenue</label><input id="f-revenue" value="${p?.revenue || '₹ 0'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Growth Revenue</label><input id="f-grev" value="${p?.growth_revenue || '+0%'}"></div>
+        <div class="form-row"><label>Avg Shipping</label><input id="f-avgship" value="${p?.avg_shipping || '₹ 0'}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Min Shipping</label><input id="f-minship" value="${p?.min_shipping || 'Min: ₹0'}"></div>
+        <div class="form-row"><label>Delivery Count</label><input id="f-delcount" type="number" value="${p?.delivery_count || 0}"></div>
+      </div>
+      <div class="form-row"><label>Growth Delivery</label><input id="f-gdel" value="${p?.growth_delivery || '0%'}"></div>
+      <h3 style="margin:16px 0 8px;font-size:15px;color:var(--blue)">Shipments</h3>
+      <div class="form-grid-3">
+        <div class="form-row"><label>To Process</label><input id="f-sp" type="number" value="${p?.ship_to_process || 0}"></div>
+        <div class="form-row"><label>Ready to Ship</label><input id="f-sr" type="number" value="${p?.ship_ready || 0}"></div>
+        <div class="form-row"><label>In Transit</label><input id="f-st" type="number" value="${p?.ship_in_transit || 0}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Out for Delivery</label><input id="f-so" type="number" value="${p?.ship_out_for_delivery || 0}"></div>
+        <div class="form-row"><label>Delivered</label><input id="f-sd" type="number" value="${p?.ship_delivered || 0}"></div>
+        <div class="form-row"><label>RTO</label><input id="f-srto" type="number" value="${p?.ship_rto || 0}"></div>
+      </div>
+      <h3 style="margin:16px 0 8px;font-size:15px;color:var(--blue)">NDR</h3>
+      <div class="form-grid">
+        <div class="form-row"><label>Orders</label><input id="f-no" type="number" value="${p?.ndr_order || 0}"></div>
+        <div class="form-row"><label>Reattempted</label><input id="f-nr" type="number" value="${p?.ndr_reattempted || 0}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Delivered</label><input id="f-nd" type="number" value="${p?.ndr_delivered || 0}"></div>
+        <div class="form-row"><label>Returned</label><input id="f-nret" type="number" value="${p?.ndr_returned || 0}"></div>
+      </div>
+      <h3 style="margin:16px 0 8px;font-size:15px;color:var(--blue)">Courier</h3>
+      <div class="form-grid">
+        <div class="form-row"><label>Total</label><input id="f-ct" type="number" value="${p?.courier_total || 0}"></div>
+        <div class="form-row"><label>Delivered</label><input id="f-cd" type="number" value="${p?.courier_delivered || 0}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Returned</label><input id="f-cr" type="number" value="${p?.courier_returned || 0}"></div>
+        <div class="form-row"><label>Delivery %</label><input id="f-cp" value="${p?.courier_delivery_percent || '0%'}"></div>
+        <div class="form-row"><label>In Transit</label><input id="f-ci" type="number" value="${p?.courier_in_transit || 0}"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="savePeriod(${id || 'null'})">${p ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.savePeriod = async function (id) {
+    const v = [
+      +$('#f-store').value, $('#f-pkey').value, $('#f-label').value.trim(), $('#f-daterange').value.trim(),
+      +$('#f-orders').value, $('#f-revenue').value.trim(), $('#f-grev').value.trim(),
+      $('#f-avgship').value.trim(), $('#f-minship').value.trim(), +$('#f-delcount').value, $('#f-gdel').value.trim(),
+      +$('#f-sp').value, +$('#f-sr').value, +$('#f-st').value, +$('#f-so').value, +$('#f-sd').value, +$('#f-srto').value,
+      +$('#f-no').value, +$('#f-nr').value, +$('#f-nd').value, +$('#f-nret').value,
+      +$('#f-ct').value, +$('#f-cd').value, +$('#f-cr').value, $('#f-cp').value.trim(), +$('#f-ci').value
+    ];
+    try {
+      const cols = 'store_id,period_key,label,date_range,total_orders,revenue,growth_revenue,avg_shipping,min_shipping,delivery_count,growth_delivery,ship_to_process,ship_ready,ship_in_transit,ship_out_for_delivery,ship_delivered,ship_rto,ndr_order,ndr_reattempted,ndr_delivered,ndr_returned,courier_total,courier_delivered,courier_returned,courier_delivery_percent,courier_in_transit';
+      if (id) {
+        const sets = cols.split(',').map(c => c + '=?').join(',');
+        await db.execute(`UPDATE sharkship_periods SET ${sets} WHERE id=?`, [...v, id]);
+      } else {
+        const qs = v.map(() => '?').join(',');
+        await db.execute(`INSERT INTO sharkship_periods (${cols}) VALUES (${qs})`, v);
+      }
+      closeModal(); toast(id ? 'Period updated' : 'Period created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deletePeriod = async function (id) {
+    if (!confirm('Delete this period data?')) return;
+    try { await db.execute("DELETE FROM sharkship_periods WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
   };
 
   /* ── Init ──────────────────────────────────── */
