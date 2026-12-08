@@ -4,7 +4,9 @@
   /* ── State ─────────────────────────────────── */
   let db = null, connected = false;
   let page = 'accounts';
-  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [] };
+  let data = { accounts: [], campaigns: [], adsets: [], ads: [], shopifyStores: [], shopifyOrders: [], shopifyCheckouts: [], sharkshipStores: [], sharkshipPeriods: [] };
+  let orderStoreFilter = 'all';
+  let checkoutStoreFilter = 'all';
 
   const $ = (s) => document.querySelector(s);
   const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -21,10 +23,6 @@
   const IS_LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.endsWith('.local');
 
   async function connect() {
-    if (IS_LOCAL && (!TURSO_URL || !TURSO_TOKEN)) {
-      $('#conn-text').textContent = 'No credentials in config.js';
-      return;
-    }
     db = new TursoDB(TURSO_URL || 'proxy', TURSO_TOKEN || 'proxy');
     try {
       await db.execute("SELECT 1");
@@ -58,6 +56,7 @@
       data.ads = await db.execute("SELECT d.*, s.name as adset_name FROM ads d LEFT JOIN adsets s ON d.adset_id = s.id ORDER BY d.id");
       // Shopify
       try { data.shopifyStores = await db.execute("SELECT * FROM shopify_stores ORDER BY id"); } catch(e) { data.shopifyStores = []; }
+      try { data.shopifyOrders = await db.execute("SELECT o.*, s.name as store_name FROM shopify_orders o LEFT JOIN shopify_stores s ON o.store_id = s.id ORDER BY o.id DESC"); } catch(e) { data.shopifyOrders = []; }
       try { data.shopifyCheckouts = await db.execute("SELECT c.*, s.name as store_name FROM shopify_checkouts c LEFT JOIN shopify_stores s ON c.store_id = s.id ORDER BY c.id"); } catch(e) { data.shopifyCheckouts = []; }
       // Sharkship
       try { data.sharkshipStores = await db.execute("SELECT * FROM sharkship_stores ORDER BY id"); } catch(e) { data.sharkshipStores = []; }
@@ -73,6 +72,7 @@
     $('#count-adsets').textContent = data.adsets.length;
     $('#count-ads').textContent = data.ads.length;
     $('#count-shopify-stores').textContent = data.shopifyStores.length;
+    $('#count-shopify-orders').textContent = data.shopifyOrders.length;
     $('#count-shopify-checkouts').textContent = data.shopifyCheckouts.length;
     $('#count-sharkship-stores').textContent = data.sharkshipStores.length;
     $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
@@ -104,7 +104,7 @@
     }
     const r = {
       accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds,
-      shopify_stores: renderShopifyStores, shopify_checkouts: renderShopifyCheckouts,
+      shopify_stores: renderShopifyStores, shopify_orders: renderShopifyOrders, shopify_checkouts: renderShopifyCheckouts,
       sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods
     };
     (r[page] || r.accounts)();
@@ -496,11 +496,25 @@
      SHOPIFY CLONE — ABANDONED CHECKOUTS
      ═══════════════════════════════════════════════ */
   function renderShopifyCheckouts() {
+    const storeOpts = data.shopifyStores.map(s => `<option value="${s.id}" ${checkoutStoreFilter == s.id ? 'selected' : ''}>${s.name} (${s.tagline || ''})</option>`).join('');
+    const filtered = checkoutStoreFilter === 'all'
+      ? data.shopifyCheckouts
+      : data.shopifyCheckouts.filter(c => String(c.store_id) === String(checkoutStoreFilter));
+
     const html = `
-      <div class="page-header"><h1>Abandoned Checkouts</h1><button class="btn btn-primary" onclick="showCheckoutForm()">+ Add Checkout</button></div>
+      <div class="page-header">
+        <h1>Abandoned Checkouts</h1>
+        <div style="display:flex;gap:10px;align-items:center">
+          <select onchange="window._setCheckoutStoreFilter(this.value)" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:13px">
+            <option value="all">All Stores (${data.shopifyCheckouts.length})</option>
+            ${storeOpts}
+          </select>
+          <button class="btn btn-primary" onclick="showCheckoutForm()">+ Add Checkout</button>
+        </div>
+      </div>
       <div class="card">
         <table><thead><tr><th>Checkout ID</th><th>Store</th><th>Customer</th><th>Region</th><th>Status</th><th>Total</th><th>Created</th><th>Actions</th></tr></thead>
-        <tbody>${data.shopifyCheckouts.length ? data.shopifyCheckouts.map(c => `<tr>
+        <tbody>${filtered.length ? filtered.map(c => `<tr>
           <td style="color:var(--muted)">${c.checkout_id}</td>
           <td><b>${c.store_name || '—'}</b></td>
           <td>${c.customer}</td>
@@ -514,9 +528,15 @@
     $('#main-content').innerHTML = html;
   }
 
+  window._setCheckoutStoreFilter = function (val) {
+    checkoutStoreFilter = val;
+    renderShopifyCheckouts();
+  };
+
   window.showCheckoutForm = function (id) {
     const c = id ? data.shopifyCheckouts.find(x => x.id == id) : null;
-    const opts = data.shopifyStores.map(s => `<option value="${s.id}" ${c && c.store_id == s.id ? 'selected' : ''}>${s.name}</option>`).join('');
+    const defaultStoreId = c ? c.store_id : (checkoutStoreFilter !== 'all' ? checkoutStoreFilter : (data.shopifyStores[0]?.id || ''));
+    const opts = data.shopifyStores.map(s => `<option value="${s.id}" ${String(defaultStoreId) === String(s.id) ? 'selected' : ''}>${s.name}</option>`).join('');
     openModal(`<h2>${c ? 'Edit' : 'Add'} Checkout</h2>
       <div class="form-grid">
         <div class="form-row"><label>Checkout ID</label><input id="f-cid" value="${c?.checkout_id || ''}" placeholder="#41948726886592"></div>
@@ -546,6 +566,182 @@
   window.deleteCheckout = async function (id) {
     if (!confirm('Delete this checkout?')) return;
     try { await db.execute("DELETE FROM shopify_checkouts WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHOPIFY CLONE — ORDERS
+     ═══════════════════════════════════════════════ */
+  function renderShopifyOrders() {
+    const storeOpts = data.shopifyStores.map(s => `<option value="${s.id}" ${orderStoreFilter == s.id ? 'selected' : ''}>${s.name} (${s.tagline || ''})</option>`).join('');
+    const filtered = orderStoreFilter === 'all'
+      ? data.shopifyOrders
+      : data.shopifyOrders.filter(o => String(o.store_id) === String(orderStoreFilter));
+
+    const html = `
+      <div class="page-header">
+        <h1>Shopify Orders</h1>
+        <div style="display:flex;gap:10px;align-items:center">
+          <select id="order-store-filter" onchange="window._setOrderStoreFilter(this.value)" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:13px">
+            <option value="all">All Stores (${data.shopifyOrders.length})</option>
+            ${storeOpts}
+          </select>
+          <button class="btn btn-ghost" onclick="showBulkOrdersForm()">⚡ Bulk Generate</button>
+          <button class="btn btn-primary" onclick="showOrderForm()">+ Add Order</button>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Showing Orders</div><div class="stat-value">${filtered.length}</div></div>
+        <div class="stat"><div class="stat-label">Total DB Orders</div><div class="stat-value">${data.shopifyOrders.length}</div></div>
+        <div class="stat"><div class="stat-label">Unfulfilled</div><div class="stat-value">${filtered.filter(o => o.fulfillment_status === 'Unfulfilled').length}</div></div>
+        <div class="stat"><div class="stat-label">Voided</div><div class="stat-value">${filtered.filter(o => Number(o.is_voided) === 1).length}</div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span>Orders (showing latest 200)</span></div>
+        ${filtered.length === 0 ? '<div class="empty-state">No orders yet. Click "+ Add Order" or seed data.</div>' : `
+        <table><thead><tr><th>Order</th><th>Store</th><th>Date</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfillment</th><th>Actions</th></tr></thead><tbody>
+          ${filtered.slice(0, 200).map(o => `<tr>
+            <td><strong>${o.order_code}</strong></td>
+            <td>${o.store_name || '—'}</td>
+            <td>${o.date_label || '—'}</td>
+            <td>${o.customer || '—'}</td>
+            <td class="inr">${o.total || '₹ 0.00'}</td>
+            <td><span class="badge ${Number(o.is_voided) ? 'badge-off' : 'badge-active'}">${o.payment_status}</span></td>
+            <td>${o.fulfillment_status}</td>
+            <td class="row-actions">
+              <button onclick="showOrderForm(${o.id})" title="Edit">✏️</button>
+              <button onclick="deleteOrder(${o.id})" title="Delete">🗑️</button>
+            </td>
+          </tr>`).join('')}
+        </tbody></table>`}
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window._setOrderStoreFilter = function (val) {
+    orderStoreFilter = val;
+    renderShopifyOrders();
+  };
+
+  window.showOrderForm = function (id) {
+    const o = id ? data.shopifyOrders.find(x => x.id == id) : null;
+    const defaultStoreId = o ? o.store_id : (orderStoreFilter !== 'all' ? orderStoreFilter : (data.shopifyStores[0]?.id || ''));
+    const opts = data.shopifyStores.map(s => `<option value="${s.id}" ${String(defaultStoreId) === String(s.id) ? 'selected' : ''}>${s.name}</option>`).join('');
+    openModal(`<h2>${o ? 'Edit' : 'Add'} Shopify Order</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Order Code *</label><input id="f-ocode" value="${o?.order_code || ''}" placeholder="#1087"></div>
+        <div class="form-row"><label>Store *</label><select id="f-ostore">${opts || '<option>No stores</option>'}</select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Customer Name *</label><input id="f-ocustomer" value="${o?.customer || ''}" placeholder="Aarav Patel"></div>
+        <div class="form-row"><label>Date Label</label><input id="f-odate" value="${o?.date_label || 'Nov 30 at 6:30 pm'}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Total</label><input id="f-ototal" value="${o?.total || '₹ 499.00'}"></div>
+        <div class="form-row"><label>Items</label><input id="f-oitems" value="${o?.items || '1 item'}"></div>
+        <div class="form-row"><label>Channel</label><input id="f-ochannel" value="${o?.channel || 'Releasit COD Form'}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Payment Status</label><select id="f-opay">
+          <option value="Payment pending" ${(o?.payment_status || 'Payment pending') === 'Payment pending' ? 'selected' : ''}>Payment pending</option>
+          <option value="Paid" ${o?.payment_status === 'Paid' ? 'selected' : ''}>Paid</option>
+          <option value="Voided" ${o?.payment_status === 'Voided' ? 'selected' : ''}>Voided</option>
+        </select></div>
+        <div class="form-row"><label>Fulfillment Status</label><select id="f-ofulfill">
+          <option value="Unfulfilled" ${(o?.fulfillment_status || 'Unfulfilled') === 'Unfulfilled' ? 'selected' : ''}>Unfulfilled</option>
+          <option value="Fulfilled" ${o?.fulfillment_status === 'Fulfilled' ? 'selected' : ''}>Fulfilled</option>
+          <option value="Fulfillment not required" ${o?.fulfillment_status === 'Fulfillment not required' ? 'selected' : ''}>Fulfillment not required</option>
+        </select></div>
+        <div class="form-row"><label>Voided?</label><select id="f-ovoid">
+          <option value="0" ${!Number(o?.is_voided) ? 'selected' : ''}>No</option>
+          <option value="1" ${Number(o?.is_voided) ? 'selected' : ''}>Yes</option>
+        </select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Delivery Method</label><input id="f-odm" value="${o?.delivery_method || 'Free shipping'}"></div>
+        <div class="form-row"><label>Tags</label><input id="f-otags" value="${o?.tags || 'releasit_cod_form'}"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveOrder(${id || 'null'})">${o ? 'Update' : 'Create'}</button></div>`);
+  };
+
+  window.saveOrder = async function (id) {
+    const v = [
+      $('#f-ostore').value,
+      $('#f-ocode').value.trim(),
+      $('#f-odate').value.trim(),
+      $('#f-ocustomer').value.trim(),
+      $('#f-ochannel').value.trim(),
+      $('#f-ototal').value.trim(),
+      $('#f-opay').value,
+      $('#f-ofulfill').value,
+      $('#f-oitems').value.trim(),
+      '',
+      $('#f-odm').value.trim(),
+      $('#f-otags').value.trim(),
+      parseInt($('#f-ovoid').value, 10) || 0
+    ];
+    if (!v[1]) { toast('Order code is required', false); return; }
+    try {
+      if (id) {
+        await db.execute("UPDATE shopify_orders SET store_id=?,order_code=?,date_label=?,customer=?,channel=?,total=?,payment_status=?,fulfillment_status=?,items=?,delivery_status=?,delivery_method=?,tags=?,is_voided=? WHERE id=?", [...v, id]);
+      } else {
+        await db.execute("INSERT INTO shopify_orders (store_id,order_code,date_label,customer,channel,total,payment_status,fulfillment_status,items,delivery_status,delivery_method,tags,is_voided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", v);
+      }
+      closeModal(); toast(id ? 'Order updated' : 'Order created'); await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.deleteOrder = async function (id) {
+    if (!confirm('Delete this order?')) return;
+    try { await db.execute("DELETE FROM shopify_orders WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  window.showBulkOrdersForm = function () {
+    const defaultStoreId = orderStoreFilter !== 'all' ? orderStoreFilter : (data.shopifyStores[0]?.id || '');
+    const opts = data.shopifyStores.map(s => `<option value="${s.id}" ${String(defaultStoreId) === String(s.id) ? 'selected' : ''}>${s.name} (${s.tagline || ''})</option>`).join('');
+    openModal(`<h2>Bulk Generate Orders</h2>
+      <div class="form-row"><label>Target Store *</label><select id="f-bstore">${opts || '<option>No stores</option>'}</select></div>
+      <div class="form-grid">
+        <div class="form-row"><label>Number of Orders</label><input id="f-bcount" type="number" min="1" max="200" value="25"></div>
+        <div class="form-row"><label>Starting Order #</label><input id="f-bstart" type="number" value="2000"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Date Label</label><input id="f-bdate" value="Dec 08 at 4:15 pm"></div>
+        <div class="form-row"><label>Channel</label><input id="f-bchan" value="Releasit COD Form"></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="runBulkOrders()">Generate</button></div>`);
+  };
+
+  window.runBulkOrders = async function () {
+    const storeId = $('#f-bstore').value;
+    const store = data.shopifyStores.find(s => String(s.id) === String(storeId));
+    if (!store) { toast('Select a store', false); return; }
+    const count = Math.min(200, Math.max(1, parseInt($('#f-bcount').value, 10) || 10));
+    const startNum = parseInt($('#f-bstart').value, 10) || 2000;
+    const dateLabel = $('#f-bdate').value.trim() || 'Dec 08 at 4:15 pm';
+    const channel = $('#f-bchan').value.trim() || store.channel_name || 'Online Store';
+    let pool = [];
+    try { pool = JSON.parse(store.customer_pool || '[]'); } catch(e) { pool = []; }
+    if (!pool.length) pool = ['Aarav Patel', 'Priya Sharma', 'Rohan Verma', 'Sneha Iyer', 'Aditya Nair'];
+    const sym = store.currency_symbol || '₹';
+    const price = store.product_price || 499;
+
+    const stmts = [];
+    for (let i = 0; i < count; i++) {
+      const code = `#${startNum - i}`;
+      const cust = pool[i % pool.length];
+      stmts.push([
+        `INSERT INTO shopify_orders (store_id,order_code,date_label,customer,channel,total,payment_status,fulfillment_status,items,delivery_status,delivery_method,tags,is_voided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [store.id, code, dateLabel, cust, channel, `${sym} ${price}.00`, 'Payment pending', 'Unfulfilled', '1 item', '', 'Free shipping', 'releasit_cod_form', 0]
+      ]);
+    }
+    try {
+      for (let i = 0; i < stmts.length; i += 50) {
+        await db.batch(stmts.slice(i, i + 50));
+      }
+      closeModal();
+      toast(`Generated ${count} orders for ${store.name}`);
+      await loadAll();
+    } catch (e) { toast('Error: ' + e.message, false); }
   };
 
   /* ═══════════════════════════════════════════════

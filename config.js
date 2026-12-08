@@ -1,11 +1,9 @@
 // ── Turso credentials ──────────────────────────────────────
-// For LOCAL development only — paste your values here.
-// In production (Vercel), these are ignored; /api/query proxy
-// reads from Vercel environment variables instead.
+// Keep credentials in .env (never commit secrets).
+// On Vercel / vercel dev, /api/query reads TURSO_URL and TURSO_TOKEN from .env.
 const TURSO_URL   = '';
 const TURSO_TOKEN = '';
 
-// Export for use in other files
 if (typeof module !== 'undefined') {
   module.exports = { TURSO_URL, TURSO_TOKEN };
 }

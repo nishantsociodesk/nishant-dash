@@ -6,8 +6,10 @@ class TursoDB {
   constructor(url, token) {
     this.directUrl = url.replace('libsql://', 'https://') + '/v2/pipeline';
     this.token = token;
-    // Use API proxy when deployed (no config credentials in browser)
-    this.useProxy = location.hostname !== 'localhost' && location.hostname !== '127.0.0.1' && !location.hostname.endsWith('.local');
+    // Use /api/query proxy unless explicit local credentials are set in config.js
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.endsWith('.local');
+    const hasCreds = url && url !== 'proxy' && token && token !== 'proxy';
+    this.useProxy = !(isLocal && hasCreds);
     this.proxyUrl = '/api/query';
   }
 

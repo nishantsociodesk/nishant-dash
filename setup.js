@@ -112,6 +112,25 @@ async function setupDatabase(db) {
        created_at TEXT DEFAULT (datetime('now'))
      )`],
 
+    // ── Shopify Orders ──
+    [`CREATE TABLE IF NOT EXISTS shopify_orders (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       store_id INTEGER NOT NULL REFERENCES shopify_stores(id) ON DELETE CASCADE,
+       order_code TEXT NOT NULL,
+       date_label TEXT DEFAULT '',
+       customer TEXT DEFAULT '',
+       channel TEXT DEFAULT 'Online Store',
+       total TEXT DEFAULT '₹ 0.00',
+       payment_status TEXT DEFAULT 'Payment pending',
+       fulfillment_status TEXT DEFAULT 'Unfulfilled',
+       items TEXT DEFAULT '1 item',
+       delivery_status TEXT DEFAULT '',
+       delivery_method TEXT DEFAULT 'Free shipping',
+       tags TEXT DEFAULT 'releasit_cod_form',
+       is_voided INTEGER DEFAULT 0,
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
     // ── Sharkship Stores table ──
     [`CREATE TABLE IF NOT EXISTS sharkship_stores (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
