@@ -60,6 +60,7 @@
       try { data.shopifyStores = await db.execute("SELECT * FROM shopify_stores ORDER BY id"); } catch(e) { data.shopifyStores = []; }
       try { data.shopifyOrders = await db.execute("SELECT o.*, s.name as store_name FROM shopify_orders o LEFT JOIN shopify_stores s ON o.store_id = s.id ORDER BY o.id DESC"); } catch(e) { data.shopifyOrders = []; }
       try { data.shopifyCheckouts = await db.execute("SELECT c.*, s.name as store_name FROM shopify_checkouts c LEFT JOIN shopify_stores s ON c.store_id = s.id ORDER BY c.id"); } catch(e) { data.shopifyCheckouts = []; }
+      try { data.shopifyDateRanges = await db.execute("SELECT d.*, s.name as store_name FROM shopify_store_date_ranges d LEFT JOIN shopify_stores s ON d.store_id = s.id ORDER BY d.store_id, d.days_count"); } catch(e) { data.shopifyDateRanges = []; }
       // Sharkship
       try { data.sharkshipStores = await db.execute("SELECT * FROM sharkship_stores ORDER BY id"); } catch(e) { data.sharkshipStores = []; }
       try { data.sharkshipPeriods = await db.execute("SELECT p.*, s.name as store_name FROM sharkship_periods p LEFT JOIN sharkship_stores s ON p.store_id = s.id ORDER BY p.id"); } catch(e) { data.sharkshipPeriods = []; }
@@ -79,6 +80,8 @@
     $('#count-shopify-stores').textContent = data.shopifyStores.length;
     $('#count-shopify-orders').textContent = data.shopifyOrders.length;
     $('#count-shopify-checkouts').textContent = data.shopifyCheckouts.length;
+    const drCountEl = $('#count-shopify-date-ranges');
+    if (drCountEl) drCountEl.textContent = (data.shopifyDateRanges || []).length;
     $('#count-sharkship-stores').textContent = data.sharkshipStores.length;
     $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
     $('#count-dropdash-shipments').textContent = data.dropdashShipments.length;
@@ -112,6 +115,7 @@
     const r = {
       accounts: renderAccounts, campaigns: renderCampaigns, adsets: renderAdsets, ads: renderAds,
       shopify_stores: renderShopifyStores, shopify_orders: renderShopifyOrders, shopify_checkouts: renderShopifyCheckouts,
+      shopify_date_ranges: renderShopifyDateRanges,
       sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods,
       dropdash_shipments: renderDropdashShipments, dropdash_analytics: renderDropdashAnalytics
     };
@@ -410,7 +414,7 @@
           <td>${s.total_sales || '—'}</td>
           <td>${s.conversion_rate || '—'}</td>
           <td>${s.sessions || '—'}</td>
-          <td><div class="row-actions"><button onclick="showShopifyStoreForm(${s.id})">✏️</button><button onclick="deleteShopifyStore(${s.id})">🗑️</button></div></td>
+          <td><div class="row-actions"><button title="Set Date Range Orders" onclick="showDateRangeOrderForm(null, ${s.id})">📅</button><button onclick="showShopifyStoreForm(${s.id})">✏️</button><button onclick="deleteShopifyStore(${s.id})">🗑️</button></div></td>
         </tr>`).join('') : '<tr><td colspan="8"><div class="empty-state">No stores yet. Add one to populate the Shopify clone dashboard.</div></td></tr>'}</tbody></table>
       </div>`;
     $('#main-content').innerHTML = html;
@@ -498,6 +502,151 @@
       await db.execute("DELETE FROM shopify_stores WHERE id=?", [id]);
       toast('Store deleted'); await loadAll();
     } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     SHOPIFY CLONE — DATE RANGE ORDERS
+     ═══════════════════════════════════════════════ */
+  let dateRangeStoreFilter = 'all';
+
+  const DATE_RANGE_PRESETS = [
+    { key: 'today', label: 'Today', days: 1 },
+    { key: 'yesterday', label: 'Yesterday', days: 1 },
+    { key: '7days', label: 'Last 7 days', days: 7 },
+    { key: '30days', label: 'Last 30 days', days: 30 },
+    { key: '60days', label: 'Last 60 days', days: 60 },
+    { key: '90days', label: 'Last 90 days', days: 90 },
+    { key: '6months', label: 'Last 6 months', days: 180 },
+    { key: '12months', label: 'Last 12 months', days: 365 },
+    { key: 'bfcm2026', label: 'BFCM 2026 (Nov 27 – Nov 30)', days: 4 },
+    { key: 'custom', label: 'Custom Date Range', days: 30 }
+  ];
+
+  function renderShopifyDateRanges() {
+    const all = data.shopifyDateRanges || [];
+    const filtered = dateRangeStoreFilter === 'all' ? all : all.filter(r => String(r.store_id) === String(dateRangeStoreFilter));
+    const storeOptions = data.shopifyStores.map(s => `<option value="${s.id}" ${String(dateRangeStoreFilter) === String(s.id) ? 'selected' : ''}>${s.name}</option>`).join('');
+
+    const html = `
+      <div class="page-header">
+        <h1>Shopify Date Range Orders</h1>
+        <div style="display:flex;gap:10px;align-items:center">
+          <select onchange="window._setDateRangeStoreFilter(this.value)" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:13px">
+            <option value="all">All Stores (${all.length})</option>
+            ${storeOptions}
+          </select>
+          <button class="btn btn-primary" onclick="showDateRangeOrderForm()">+ Set Date Range Orders</button>
+        </div>
+      </div>
+      <div class="card">
+        <table>
+          <thead><tr><th>Store</th><th>Date Range</th><th>Key / Dates</th><th>Days</th><th>Orders</th><th>Sessions</th><th>Total Sales</th><th>Conv. Rate</th><th>Actions</th></tr></thead>
+          <tbody>${filtered.length ? filtered.map(r => `<tr>
+            <td><b>${r.store_name || 'Store #' + r.store_id}</b></td>
+            <td>${r.range_label}</td>
+            <td style="color:var(--muted);font-size:12px">${r.start_date && r.end_date ? `${r.start_date} → ${r.end_date}` : r.range_key}</td>
+            <td>${r.days_count}d</td>
+            <td><b>${Number(r.orders_count).toLocaleString('en-IN')}</b></td>
+            <td>${r.sessions_count || 'Auto'}</td>
+            <td>${r.total_sales || 'Auto'}</td>
+            <td>${r.conversion_rate || 'Auto'}</td>
+            <td><div class="row-actions"><button onclick="showDateRangeOrderForm(${r.id})">✏️</button><button onclick="deleteDateRangeOrder(${r.id})">🗑️</button></div></td>
+          </tr>`).join('') : '<tr><td colspan="9"><div class="empty-state">No date-range overrides configured yet. Click "+ Set Date Range Orders" to set exact order counts for any store and date range.</div></td></tr>'}</tbody>
+        </table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window._setDateRangeStoreFilter = function (val) {
+    dateRangeStoreFilter = val;
+    renderShopifyDateRanges();
+  };
+
+  window._onDateRangePresetChange = function () {
+    const key = $('#f-dr-preset').value;
+    const preset = DATE_RANGE_PRESETS.find(p => p.key === key);
+    const customBox = $('#f-dr-custom-dates');
+    if (customBox) customBox.style.display = key === 'custom' ? 'grid' : 'none';
+    if (preset && key !== 'custom') {
+      $('#f-dr-label').value = preset.label;
+      $('#f-dr-days').value = preset.days;
+    }
+  };
+
+  window.showDateRangeOrderForm = function (id, preselectedStoreId) {
+    const r = id ? (data.shopifyDateRanges || []).find(x => x.id == id) : null;
+    const currentKey = r?.range_key || '6months';
+    const selectedStoreId = r?.store_id || preselectedStoreId || (data.shopifyStores[0]?.id || '');
+    const storeOpts = data.shopifyStores.map(s => `<option value="${s.id}" ${String(s.id) === String(selectedStoreId) ? 'selected' : ''}>${s.name}</option>`).join('');
+    const presetOpts = DATE_RANGE_PRESETS.map(p => `<option value="${p.key}" ${p.key === currentKey ? 'selected' : ''}>${p.label}</option>`).join('');
+
+    openModal(`<h2>${r ? 'Edit' : 'Set'} Store Orders by Date Range</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Store *</label><select id="f-dr-store">${storeOpts}</select></div>
+        <div class="form-row"><label>Date Range Preset *</label><select id="f-dr-preset" onchange="window._onDateRangePresetChange()">${presetOpts}</select></div>
+      </div>
+      <div id="f-dr-custom-dates" class="form-grid" style="display:${currentKey === 'custom' ? 'grid' : 'none'}">
+        <div class="form-row"><label>Start Date (YYYY-MM-DD)</label><input id="f-dr-start" type="date" value="${r?.start_date || ''}"></div>
+        <div class="form-row"><label>End Date (YYYY-MM-DD)</label><input id="f-dr-end" type="date" value="${r?.end_date || ''}"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Display Label</label><input id="f-dr-label" value="${r?.range_label || 'Last 6 months'}" placeholder="Last 6 months"></div>
+        <div class="form-row"><label>Days Count</label><input id="f-dr-days" type="number" min="1" value="${r?.days_count || 180}"></div>
+        <div class="form-row"><label>Orders Count *</label><input id="f-dr-orders" type="number" min="0" value="${r?.orders_count ?? ''}" placeholder="e.g. 7592"></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Sessions (optional)</label><input id="f-dr-sessions" value="${r?.sessions_count || ''}" placeholder="Auto if blank"></div>
+        <div class="form-row"><label>Total Sales (optional)</label><input id="f-dr-sales" value="${r?.total_sales || ''}" placeholder="Auto if blank"></div>
+        <div class="form-row"><label>Conv. Rate (optional)</label><input id="f-dr-conv" value="${r?.conversion_rate || ''}" placeholder="Auto if blank"></div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveDateRangeOrder(${r ? r.id : 'null'})">Save</button>
+      </div>`);
+  };
+
+  window.saveDateRangeOrder = async function (id) {
+    const storeId = parseInt($('#f-dr-store').value, 10);
+    const rangeKey = $('#f-dr-preset').value;
+    const startDate = rangeKey === 'custom' ? ($('#f-dr-start').value || '') : '';
+    const endDate = rangeKey === 'custom' ? ($('#f-dr-end').value || '') : '';
+    let daysCount = parseInt($('#f-dr-days').value, 10) || 30;
+    if (rangeKey === 'custom' && startDate && endDate) {
+      const s = new Date(startDate);
+      const e = new Date(endDate);
+      if (!isNaN(s) && !isNaN(e)) {
+        daysCount = Math.max(1, Math.round(Math.abs(e - s) / 86400000) + 1);
+      }
+    }
+    const rangeLabel = $('#f-dr-label').value.trim() || (startDate && endDate ? `${startDate} – ${endDate}` : rangeKey);
+    const ordersCount = parseInt($('#f-dr-orders').value, 10);
+    if (!storeId || isNaN(ordersCount)) return toast('Store and Orders Count are required', false);
+    const sessionsCount = $('#f-dr-sessions').value.trim();
+    const totalSales = $('#f-dr-sales').value.trim();
+    const conversionRate = $('#f-dr-conv').value.trim();
+
+    const vals = [storeId, rangeKey, rangeLabel, startDate, endDate, daysCount, ordersCount, sessionsCount, totalSales, conversionRate];
+    if (id) {
+      await db.execute(
+        `UPDATE shopify_store_date_ranges SET store_id=?, range_key=?, range_label=?, start_date=?, end_date=?, days_count=?, orders_count=?, sessions_count=?, total_sales=?, conversion_rate=? WHERE id=?`,
+        [...vals, id]
+      );
+    } else {
+      await db.execute(
+        `INSERT INTO shopify_store_date_ranges (store_id, range_key, range_label, start_date, end_date, days_count, orders_count, sessions_count, total_sales, conversion_rate) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        vals
+      );
+    }
+    closeModal();
+    toast('Date range orders saved');
+    await loadAll();
+  };
+
+  window.deleteDateRangeOrder = async function (id) {
+    if (!confirm('Delete this date-range order rule?')) return;
+    await db.execute("DELETE FROM shopify_store_date_ranges WHERE id=?", [id]);
+    toast('Deleted');
+    await loadAll();
   };
 
   /* ═══════════════════════════════════════════════

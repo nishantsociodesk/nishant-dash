@@ -131,6 +131,22 @@ async function setupDatabase(db) {
        created_at TEXT DEFAULT (datetime('now'))
      )`],
 
+    // ── Shopify Store Date Range Overrides ──
+    [`CREATE TABLE IF NOT EXISTS shopify_store_date_ranges (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       store_id INTEGER NOT NULL REFERENCES shopify_stores(id) ON DELETE CASCADE,
+       range_key TEXT NOT NULL,
+       range_label TEXT NOT NULL,
+       start_date TEXT DEFAULT '',
+       end_date TEXT DEFAULT '',
+       days_count INTEGER DEFAULT 30,
+       orders_count INTEGER NOT NULL DEFAULT 0,
+       sessions_count TEXT DEFAULT '',
+       total_sales TEXT DEFAULT '',
+       conversion_rate TEXT DEFAULT '',
+       created_at TEXT DEFAULT (datetime('now'))
+     )`],
+
     // ── Sharkship Stores table ──
     [`CREATE TABLE IF NOT EXISTS sharkship_stores (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
