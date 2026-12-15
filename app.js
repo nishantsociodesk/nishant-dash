@@ -516,7 +516,9 @@
     { key: '30days', label: 'Last 30 days', days: 30 },
     { key: '60days', label: 'Last 60 days', days: 60 },
     { key: '90days', label: 'Last 90 days', days: 90 },
+    { key: '3months', label: 'Last 3 months', days: 90 },
     { key: '6months', label: 'Last 6 months', days: 180 },
+    { key: '9months', label: 'Last 9 months', days: 270 },
     { key: '12months', label: 'Last 12 months', days: 365 },
     { key: 'bfcm2026', label: 'BFCM 2026 (Nov 27 – Nov 30)', days: 4 },
     { key: 'custom', label: 'Custom Date Range', days: 30 }
