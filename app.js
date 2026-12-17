@@ -67,6 +67,9 @@
       // Dropdash
       try { data.dropdashShipments = await db.execute("SELECT * FROM dropdash_shipments ORDER BY id DESC"); } catch(e) { data.dropdashShipments = []; }
       try { data.dropdashAnalytics = await db.execute("SELECT * FROM dropdash_analytics ORDER BY id"); } catch(e) { data.dropdashAnalytics = []; }
+      // CJ Clone
+      try { data.cjOrders = await db.execute("SELECT * FROM cj_orders ORDER BY id DESC"); } catch(e) { data.cjOrders = []; }
+      try { data.cjProfile = await db.execute("SELECT * FROM cj_user_profile LIMIT 1"); } catch(e) { data.cjProfile = []; }
       updateCounts();
       renderPage();
     } catch (e) { toast('Load failed: ' + e.message, false); }
@@ -86,6 +89,8 @@
     $('#count-sharkship-periods').textContent = data.sharkshipPeriods.length;
     $('#count-dropdash-shipments').textContent = data.dropdashShipments.length;
     $('#count-dropdash-analytics').textContent = data.dropdashAnalytics.length;
+    const cjOrdEl = $('#count-cj-orders');
+    if (cjOrdEl) cjOrdEl.textContent = (data.cjOrders || []).length;
   }
 
   /* ── Modal ─────────────────────────────────── */
@@ -117,7 +122,8 @@
       shopify_stores: renderShopifyStores, shopify_orders: renderShopifyOrders, shopify_checkouts: renderShopifyCheckouts,
       shopify_date_ranges: renderShopifyDateRanges,
       sharkship_stores: renderSharkshipStores, sharkship_periods: renderSharkshipPeriods,
-      dropdash_shipments: renderDropdashShipments, dropdash_analytics: renderDropdashAnalytics
+      dropdash_shipments: renderDropdashShipments, dropdash_analytics: renderDropdashAnalytics,
+      cj_orders: renderCjOrders, cj_profile: renderCjProfile
     };
     (r[page] || r.accounts)();
   }
@@ -1306,6 +1312,126 @@
   window.deleteDropdashAnalytics = async function (id) {
     if (!confirm('Delete this Dropdash analytics store?')) return;
     try { await db.execute("DELETE FROM dropdash_analytics WHERE id=?", [id]); toast('Deleted'); await loadAll(); } catch (e) { toast('Error: ' + e.message, false); }
+  };
+
+  /* ═══════════════════════════════════════════════
+     CJ CLONE — ORDERS & PROFILE
+     ═══════════════════════════════════════════════ */
+  function renderCjOrders() {
+    const orders = data.cjOrders || [];
+    const html = `
+      <div class="page-header"><h1>CJdropshipping Orders</h1><button class="btn btn-primary" onclick="showCjOrderForm()">+ Add CJ Order</button></div>
+      <div class="card">
+        <table>
+          <thead><tr><th>Store Order #</th><th>CJ Order #</th><th>Store</th><th>Status</th><th>Product</th><th>Qty</th><th>Total ($)</th><th>Warehouse</th><th>Actions</th></tr></thead>
+          <tbody>${orders.length ? orders.map(o => `<tr>
+            <td><b>${o.store_order_no}</b></td>
+            <td style="color:var(--muted)">${o.cj_order_no}</td>
+            <td>${o.store_name}</td>
+            <td><span class="badge badge-active">${o.status}</span></td>
+            <td>${o.product_title}</td>
+            <td>${o.quantity}</td>
+            <td>$${Number(o.total_cost || 0).toFixed(2)}</td>
+            <td>${o.warehouse}</td>
+            <td><div class="row-actions"><button onclick="showCjOrderForm(${o.id})">✏️</button><button onclick="deleteCjOrder(${o.id})">🗑️</button></div></td>
+          </tr>`).join('') : '<tr><td colspan="9"><div class="empty-state">No CJ orders yet.</div></td></tr>'}</tbody>
+        </table>
+      </div>`;
+    $('#main-content').innerHTML = html;
+  }
+
+  window.showCjOrderForm = function (id) {
+    const o = id ? (data.cjOrders || []).find(x => x.id == id) : null;
+    const statuses = ['imported', 'orders_picking', 'awaiting_payment', 'pending', 'processing', 'dispatched', 'completed', 'closed', 'abnormal', 'trash'];
+    openModal(`<h2>${o ? 'Edit' : 'Add'} CJ Order</h2>
+      <div class="form-grid">
+        <div class="form-row"><label>Store Order No *</label><input id="f-cj-sno" value="${o?.store_order_no || '#' + Math.floor(10600 + Math.random()*900)}"></div>
+        <div class="form-row"><label>Status *</label><select id="f-cj-status">${statuses.map(s => `<option value="${s}" ${(o?.status || 'imported') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Store Name</label><input id="f-cj-store" value="${o?.store_name || 'ApexGoods US'}"></div>
+        <div class="form-row"><label>Warehouse</label><select id="f-cj-wh"><option ${o?.warehouse === 'US Warehouse' ? 'selected' : ''}>US Warehouse</option><option ${o?.warehouse === 'China Warehouse' ? 'selected' : ''}>China Warehouse</option></select></div>
+      </div>
+      <div class="form-row"><label>Product Title *</label><input id="f-cj-title" value="${o?.product_title || 'Magnetic Wireless 3-in-1 Fast Charging Station Foldable'}"></div>
+      <div class="form-grid-3">
+        <div class="form-row"><label>Qty</label><input id="f-cj-qty" type="number" min="1" value="${o?.quantity || 1}"></div>
+        <div class="form-row"><label>Product Cost ($)</label><input id="f-cj-pcost" type="number" step="0.01" value="${o?.product_cost ?? 14.85}"></div>
+        <div class="form-row"><label>Shipping ($)</label><input id="f-cj-scost" type="number" step="0.01" value="${o?.shipping_cost ?? 5.40}"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Customer Name</label><input id="f-cj-cust" value="${o?.customer_name || 'Alex Morgan'}"></div>
+        <div class="form-row"><label>Country</label><input id="f-cj-country" value="${o?.country || 'United States'}"></div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveCjOrder(${o ? o.id : 'null'})">Save</button>
+      </div>`);
+  };
+
+  window.saveCjOrder = async function (id) {
+    const sno = $('#f-cj-sno').value.trim();
+    const status = $('#f-cj-status').value;
+    const store = $('#f-cj-store').value.trim();
+    const wh = $('#f-cj-wh').value;
+    const title = $('#f-cj-title').value.trim();
+    const qty = Math.max(1, parseInt($('#f-cj-qty').value, 10) || 1);
+    const pcost = parseFloat($('#f-cj-pcost').value) || 0;
+    const scost = parseFloat($('#f-cj-scost').value) || 0;
+    const total = Number((pcost * qty + scost).toFixed(2));
+    const cust = $('#f-cj-cust').value.trim();
+    const country = $('#f-cj-country').value.trim();
+    if (!sno || !title) return toast('Order # and Product Title required', false);
+
+    if (id) {
+      await db.execute(
+        `UPDATE cj_orders SET store_order_no=?, status=?, store_name=?, warehouse=?, product_title=?, quantity=?, product_cost=?, shipping_cost=?, total_cost=?, customer_name=?, country=? WHERE id=?`,
+        [sno, status, store, wh, title, qty, pcost, scost, total, cust, country, id]
+      );
+    } else {
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      const cjNo = 'CJ' + Date.now().toString().slice(-12);
+      await db.execute(
+        `INSERT INTO cj_orders (store_order_no, cj_order_no, store_id, store_name, status, sub_status, your_order_time, cj_time, product_title, variant_sku, product_image, quantity, product_cost, shipping_cost, total_cost, warehouse, country, customer_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [sno, cjNo, 1, store, status, 'orders', nowStr, nowStr, title, 'CJ-SKU-1001', '/images/prod-charger.png', qty, pcost, scost, total, wh, country, cust]
+      );
+    }
+    closeModal(); toast('CJ Order saved'); await loadAll();
+  };
+
+  window.deleteCjOrder = async function (id) {
+    if (!confirm('Delete this CJ order?')) return;
+    await db.execute("DELETE FROM cj_orders WHERE id=?", [id]);
+    toast('Deleted'); await loadAll();
+  };
+
+  function renderCjProfile() {
+    const p = (data.cjProfile && data.cjProfile[0]) || { username: 'nishant', cj_id: 'CJ5247062', level: 'LV1', wallet_balance: 0, points: 0, cj_skills: 5, ai_credits: 0 };
+    $('#main-content').innerHTML = `
+      <div class="page-header"><h1>CJdropshipping Profile &amp; Wallet</h1></div>
+      <div class="card" style="padding:24px;max-width:640px">
+        <div class="form-grid">
+          <div class="form-row"><label>Username</label><input id="f-cjp-user" value="${p.username}"></div>
+          <div class="form-row"><label>CJ ID</label><input id="f-cjp-id" value="${p.cj_id}"></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>Level</label><input id="f-cjp-lvl" value="${p.level}"></div>
+          <div class="form-row"><label>Wallet ($)</label><input id="f-cjp-wallet" type="number" step="0.01" value="${p.wallet_balance}"></div>
+          <div class="form-row"><label>Points</label><input id="f-cjp-pts" type="number" value="${p.points}"></div>
+        </div>
+        <div class="form-grid">
+          <div class="form-row"><label>CJ Skills</label><input id="f-cjp-skills" type="number" value="${p.cj_skills}"></div>
+          <div class="form-row"><label>AI Credits</label><input id="f-cjp-ai" type="number" value="${p.ai_credits}"></div>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" onclick="saveCjProfile(${p.id || 1})">Save CJ Profile</button></div>
+      </div>`;
+  }
+
+  window.saveCjProfile = async function (id) {
+    await db.execute(
+      `UPDATE cj_user_profile SET username=?, cj_id=?, level=?, wallet_balance=?, points=?, cj_skills=?, ai_credits=? WHERE id=?`,
+      [$('#f-cjp-user').value.trim(), $('#f-cjp-id').value.trim(), $('#f-cjp-lvl').value.trim(), parseFloat($('#f-cjp-wallet').value) || 0, parseInt($('#f-cjp-pts').value, 10) || 0, parseInt($('#f-cjp-skills').value, 10) || 0, parseInt($('#f-cjp-ai').value, 10) || 0, id]
+    );
+    toast('CJ Profile saved'); await loadAll();
   };
 
   /* ── Init ──────────────────────────────────── */
